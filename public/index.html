@@ -1,17 +1,16 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sona Play</title>
-  <meta name="description" content="Sona Play: discover music on YouTube and stream or download eligible independent music from Jamendo.">
+  <meta name="description" content="Sona Play: discover and stream music from YouTube.">
 
   <link rel="stylesheet" href="style1.css">
-  <link rel="stylesheet" href="music-sources.css">
+  <link rel="stylesheet" href="spotify.css">
   <link rel="manifest" href="manifest.json">
 
-  <meta name="theme-color" content="#121212">
+  <meta name="theme-color" content="#000000">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
 
@@ -52,10 +51,6 @@
           <span data-icon="search"></span>Search
         </button>
 
-        <a class="nav-item" href="#jamendo-section">
-          <span data-icon="plus"></span>Free Music
-        </a>
-
         <a class="nav-item" href="developer.html">
           <span data-icon="code"></span>Developer
         </a>
@@ -93,7 +88,7 @@
           <input
             id="searchInput"
             type="search"
-            placeholder="Search YouTube and free Jamendo music"
+            placeholder="What do you want to play?"
             autocomplete="off">
         </div>
 
@@ -109,33 +104,21 @@
 
         <p class="hero-kicker">Welcome to Sona Play</p>
 
-        <h1 id="heroTitle">
-          Play anything.<br>
-          Discover free music.
-        </h1>
+        <h1 id="heroTitle">Play anything.</h1>
 
         <p class="hero-text">
-          Search YouTube and Jamendo together.
-          Stream tracks and download music when the artist's license allows it.
+          Search for any song or artist and start listening instantly.
         </p>
 
         <div class="hero-actions">
-
           <button class="hero-btn primary" id="heroSearch" type="button">
             Search songs
           </button>
-
-          <a class="hero-btn ghost" href="#jamendo-section">
-            Explore free music
-          </a>
-
         </div>
 
       </section>
 
       <section id="view" class="view"></section>
-
-      <div id="jamendo-section" class="jamendo-block"></div>
 
     </main>
 
@@ -225,10 +208,6 @@
         <span data-icon="library"></span>Library
       </button>
 
-      <a class="nav-item" href="#jamendo-section">
-        <span data-icon="plus"></span>Free
-      </a>
-
     </nav>
 
   </div>
@@ -242,7 +221,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="script.js"></script>
-  <script src="jamendo.js"></script>
 
   <script>
     document.getElementById("heroSearch").addEventListener("click", function () {
