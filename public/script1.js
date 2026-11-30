@@ -1,22 +1,20 @@
-
 /* =====================================================
    SONA PLAY
-   COMPLETE MUSIC SEARCH AND PLAYER
-   YouTube Data API v3 + Jamendo API
+   Music search and player (YouTube Data API v3 only)
 ===================================================== */
 
 /* =====================================================
    1. API CONFIGURATION
 ===================================================== */
 
+// Paste your NEW, restricted YouTube Data API key here.
+// Restrict it in Google Cloud Console (HTTP referrers + YouTube Data API v3 only).
 const YOUTUBE_API_KEY = "AIzaSyAmA8taIf1zkXycMFwbGAXFjzbfiolrnkY";
-const JAMENDO_CLIENT_ID = "0891ffca";
 
-const YOUTUBE_API =
-    "https://www.googleapis.com/youtube/v3/search";
+const YOUTUBE_API = "https://www.googleapis.com/youtube/v3/search";
 
-const JAMENDO_API =
-    "https://api.jamendo.com/v3.0/tracks/";
+// Cache search results so repeated searches don't use up the daily API quota.
+const CACHE_MINUTES = 360;
 
 /* =====================================================
    2. ELEMENT SELECTORS
@@ -26,13 +24,12 @@ const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => document.querySelectorAll(selector);
 
 const searchInput = $("#searchInput");
-const searchBtn = $("#searchBtn");
-const heroSearch = $("#heroSearch");
 const view = $("#view");
 
 const playBtn = $("#playBtn");
 const prevBtn = $("#prevBtn");
 const nextBtn = $("#nextBtn");
+const pHeart = $("#pHeart");
 
 const pTitle = $("#pTitle");
 const pArtist = $("#pArtist");
@@ -43,38 +40,62 @@ const tCur = $("#tCur");
 const tDur = $("#tDur");
 const vol = $("#vol");
 
+const libraryList = $("#libraryList");
+
 const ytContainer = $("#yt-player");
 
 /* =====================================================
-   3. APPLICATION STATE
+   3. ICONS
+===================================================== */
+
+const svg = (inner, extra = "") =>
+    `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" ${extra}>${inner}</svg>`;
+
+const stroke = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+const solid = 'fill="currentColor"';
+
+const ICONS = {
+    note: svg('<path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/>', solid),
+    home: svg('<path d="M12 3 3 10.5V21h6.5v-6.5h5V21H21V10.5z"/>', solid),
+    search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', stroke),
+    plus: svg('<path d="M12 5v14M5 12h14"/>', stroke),
+    code: svg('<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>', stroke),
+    library: svg('<path d="M4 4h2v16H4zM9 4h2v16H9zM14.4 5.3l1.9-.5 4.1 15.4-1.9.5z"/>', solid),
+    heart: svg('<path d="M12 20.5 10.7 19.3C5.9 14.9 3 12.3 3 9a4.5 4.5 0 0 1 4.5-4.5c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1A4.5 4.5 0 0 1 21 9c0 3.3-2.9 5.9-7.7 10.3z"/>', stroke),
+    prev: svg('<path d="M6 6h2v12H6zM9.5 12 18 18V6z"/>', solid),
+    next: svg('<path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/>', solid),
+    play: svg('<path d="M8 5v14l11-7z"/>', solid),
+    pause: svg('<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>', solid),
+    volume: svg('<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/>', solid)
+};
+
+function applyIcons(root = document) {
+    root.querySelectorAll("[data-icon]").forEach(el => {
+        const icon = ICONS[el.dataset.icon];
+        if (icon) el.innerHTML = icon;
+    });
+}
+
+/* =====================================================
+   4. APPLICATION STATE
 ===================================================== */
 
 let currentTrack = null;
 let currentQueue = [];
 let currentIndex = -1;
 
+// Track lists shown on screen. Each card knows which list it belongs to.
+const lists = { home: [], recent: [], search: [], liked: [] };
+
 let youtubePlayer = null;
 let youtubeReady = false;
-
-let jamendoAudio = new Audio();
-jamendoAudio.preload = "none";
-
 let isPlaying = false;
-let currentSource = null;
 
-let likedTracks = JSON.parse(
-    localStorage.getItem("sona_liked") || "[]"
-);
-
-let recentlyPlayed = JSON.parse(
-    localStorage.getItem("sona_recent") || "[]"
-);
-
-let youtubeResults = [];
-let jamendoResults = [];
+let likedTracks = JSON.parse(localStorage.getItem("sona_liked") || "[]");
+let recentlyPlayed = JSON.parse(localStorage.getItem("sona_recent") || "[]");
 
 /* =====================================================
-   4. HELPER FUNCTIONS
+   5. HELPER FUNCTIONS
 ===================================================== */
 
 function escapeHTML(value = "") {
@@ -87,6 +108,13 @@ function escapeHTML(value = "") {
     })[char]);
 }
 
+// YouTube returns titles with HTML entities such as &amp; and &#39;
+function decodeHTML(value = "") {
+    const box = document.createElement("textarea");
+    box.innerHTML = value;
+    return box.value;
+}
+
 function formatTime(seconds) {
     if (!Number.isFinite(seconds)) return "0:00";
 
@@ -97,15 +125,12 @@ function formatTime(seconds) {
 }
 
 function saveData() {
-    localStorage.setItem(
-        "sona_liked",
-        JSON.stringify(likedTracks)
-    );
+    localStorage.setItem("sona_liked", JSON.stringify(likedTracks));
+    localStorage.setItem("sona_recent", JSON.stringify(recentlyPlayed));
+}
 
-    localStorage.setItem(
-        "sona_recent",
-        JSON.stringify(recentlyPlayed)
-    );
+function isLiked(track) {
+    return likedTracks.some(item => item.id === track.id);
 }
 
 function showToast(message) {
@@ -121,13 +146,12 @@ function showToast(message) {
     toast.textContent = message;
     toast.classList.add("show");
 
-    setTimeout(() => {
-        toast.classList.remove("show");
-    }, 2500);
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => toast.classList.remove("show"), 2500);
 }
 
 /* =====================================================
-   5. YOUTUBE IFRAME PLAYER
+   6. YOUTUBE IFRAME PLAYER
 ===================================================== */
 
 function loadYouTubeAPI() {
@@ -136,14 +160,10 @@ function loadYouTubeAPI() {
         return;
     }
 
-    if (document.querySelector(
-        'script[src="https://www.youtube.com/iframe_api"]'
-    )) return;
+    if (document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) return;
 
     const script = document.createElement("script");
-
     script.src = "https://www.youtube.com/iframe_api";
-
     document.head.appendChild(script);
 }
 
@@ -162,330 +182,225 @@ function createYouTubePlayer() {
         document.body.appendChild(container);
     }
 
-    container.innerHTML = `
-        <div id="youtube-player-frame"></div>
-    `;
+    container.innerHTML = `<div id="youtube-player-frame"></div>`;
 
-    youtubePlayer = new YT.Player(
-        "youtube-player-frame",
-        {
-            height: "1",
-            width: "1",
+    youtubePlayer = new YT.Player("youtube-player-frame", {
+        height: "1",
+        width: "1",
 
-            playerVars: {
-                autoplay: 0,
-                controls: 0,
-                playsinline: 1,
-                rel: 0
+        playerVars: {
+            autoplay: 0,
+            controls: 0,
+            playsinline: 1,
+            rel: 0
+        },
+
+        events: {
+            onReady: function () {
+                youtubeReady = true;
+
+                if (vol) youtubePlayer.setVolume(Number(vol.value || 80));
+
+                // If the user clicked a song before the player was ready, play it now.
+                if (currentTrack) {
+                    youtubePlayer.loadVideoById(currentTrack.id);
+                }
             },
 
-            events: {
-                onReady: function () {
-                    youtubeReady = true;
+            onStateChange: function (event) {
+                if (event.data === YT.PlayerState.ENDED) playNext();
 
-                    if (vol) {
-                        youtubePlayer.setVolume(
-                            Number(vol.value || 70)
-                        );
-                    }
-                },
-
-                onStateChange: function (event) {
-                    if (
-                        event.data === YT.PlayerState.ENDED
-                    ) {
-                        playNext();
-                    }
-
-                    if (
-                        event.data === YT.PlayerState.PLAYING
-                    ) {
-                        isPlaying = true;
-                        updatePlayButton();
-                    }
-
-                    if (
-                        event.data === YT.PlayerState.PAUSED
-                    ) {
-                        isPlaying = false;
-                        updatePlayButton();
-                    }
+                if (event.data === YT.PlayerState.PLAYING) {
+                    isPlaying = true;
+                    updatePlayButton();
                 }
+
+                if (event.data === YT.PlayerState.PAUSED) {
+                    isPlaying = false;
+                    updatePlayButton();
+                }
+            },
+
+            onError: function () {
+                showToast("This video can't be played. Skipping...");
+                playNext();
             }
         }
-    );
+    });
 }
 
 /* =====================================================
-   6. YOUTUBE SEARCH
+   7. YOUTUBE SEARCH (with caching)
 ===================================================== */
 
 async function searchYouTube(query) {
-    if (!YOUTUBE_API_KEY ||
-        YOUTUBE_API_KEY.includes("AIzaSyAmA8taIf1zkXycMFwbGAXFjzbfiolrnkY")) {
-        throw new Error(
-            "Add your YouTube API key at the top of script.js."
-        );
+    if (!YOUTUBE_API_KEY || YOUTUBE_API_KEY === "YOUR_YOUTUBE_API_KEY") {
+        throw new Error("Add your YouTube API key at the top of script.js.");
+    }
+
+    const cacheKey = "sona_cache_" + query.toLowerCase();
+
+    try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+
+        if (cached && Date.now() - cached.time < CACHE_MINUTES * 60000) {
+            return cached.tracks;
+        }
+    } catch (error) {
+        /* ignore bad cache */
     }
 
     const params = new URLSearchParams({
         part: "snippet",
         type: "video",
         videoCategoryId: "10",
-        maxResults: "12",
+        videoEmbeddable: "true",
+        maxResults: "18",
         q: query,
-        key:AIzaSyAmA8taIf1zkXycMFwbGAXFjzbfiolrnkY
+        key: YOUTUBE_API_KEY
     });
 
-    const response = await fetch(
-        `${AIzaSyAmA8taIf1zkXycMFwbGAXFjzbfiolrnkY}?${params.toString()}`
-    );
-
+    const response = await fetch(`${YOUTUBE_API}?${params.toString()}`);
     const data = await response.json();
 
     if (!response.ok) {
-        throw new Error(
-            data.error?.message || "YouTube search failed."
-        );
+        throw new Error(data.error?.message || "YouTube search failed.");
     }
 
-    return (data.items || []).map(item => ({
-        id: item.id.videoId,
-        title: item.snippet.title,
-        artist: item.snippet.channelTitle,
-        image:
-            item.snippet.thumbnails.high?.url ||
-            item.snippet.thumbnails.medium?.url,
-        source: "youtube",
-        duration: 0
-    }));
+    const tracks = (data.items || [])
+        .filter(item => item.id && item.id.videoId)
+        .map(item => ({
+            id: item.id.videoId,
+            title: decodeHTML(item.snippet.title),
+            artist: decodeHTML(item.snippet.channelTitle),
+            image:
+                item.snippet.thumbnails.high?.url ||
+                item.snippet.thumbnails.medium?.url ||
+                item.snippet.thumbnails.default?.url ||
+                "",
+            source: "youtube"
+        }));
+
+    try {
+        localStorage.setItem(cacheKey, JSON.stringify({ time: Date.now(), tracks }));
+    } catch (error) {
+        /* storage full: skip caching */
+    }
+
+    return tracks;
 }
 
 /* =====================================================
-   7. JAMENDO SEARCH
+   8. TRACK CARD
 ===================================================== */
 
-async function searchJamendo(query = "") {
-    const params = new URLSearchParams({
-        client_id: JAMENDO_CLIENT_ID,
-        format: "json",
-        limit: "12",
-        imagesize: "300",
-        audioformat: "mp32",
-        audiodownload_allowed: "true",
-        order: query ? "relevance" : "popularity_week"
-    });
-
-    if (query.trim()) {
-        params.set("search", query);
-    }
-
-    const response = await fetch(
-        `${JAMENDO_API}?${params.toString()}`
-    );
-
-    if (!response.ok) {
-        throw new Error("Jamendo search failed.");
-    }
-
-    const data = await response.json();
-
-    if (data.headers?.status === "failed") {
-        throw new Error(
-            data.headers.error_message || "Jamendo API error."
-        );
-    }
-
-    return (data.results || []).map(item => ({
-        id: String(item.id),
-        title: item.name,
-        artist: item.artist_name,
-        image: item.album_image || item.image,
-        audio: item.audio,
-        download: item.audiodownload,
-        license: item.license_ccurl,
-        source: "jamendo"
-    }));
-}
-
-/* =====================================================
-   8. TRACK CARD DESIGN
-===================================================== */
-
-function musicCard(track, index) {
-    const liked = likedTracks.some(
-        item => item.id === track.id &&
-                item.source === track.source
-    );
-
+function musicCard(track, index, listName) {
     return `
         <article class="card music-card"
-            data-track-index="${index}">
+            data-play-index="${index}"
+            data-list="${listName}">
 
             <div class="art">
                 <img
                     src="${escapeHTML(track.image || "")}"
-                    alt="${escapeHTML(track.title)}"
-                    loading="lazy"
-                >
+                    alt=""
+                    loading="lazy">
 
                 <button
                     class="play-fab"
                     data-play-index="${index}"
+                    data-list="${listName}"
                     aria-label="Play ${escapeHTML(track.title)}">
-                    ▶
+                    ${ICONS.play}
+                </button>
+
+                <button
+                    class="like-track ${isLiked(track) ? "liked" : ""}"
+                    data-like-index="${index}"
+                    data-list="${listName}"
+                    aria-label="Like ${escapeHTML(track.title)}">
+                    ${isLiked(track) ? "♥" : "♡"}
                 </button>
             </div>
 
             <div class="card-info">
                 <h3>${escapeHTML(track.title)}</h3>
                 <p>${escapeHTML(track.artist)}</p>
-
-                <button
-                    class="like-track"
-                    data-like-index="${index}">
-                    ${liked ? "♥" : "♡"}
-                </button>
             </div>
         </article>
     `;
 }
 
-/* =====================================================
-   9. RENDER SEARCH RESULTS
-===================================================== */
-
-function renderSearchResults(ytTracks, jmTracks, query) {
-    if (!view) return;
-
-    const allTracks = [...ytTracks, ...jmTracks];
-
-    currentQueue = allTracks;
-    youtubeResults = ytTracks;
-    jamendoResults = jmTracks;
-
-    view.innerHTML = `
-        <section class="shelf">
-
-            <h2>Search results</h2>
-
-            <p class="muted">
-                Results for "${escapeHTML(query)}"
-            </p>
-
-            <h3>YouTube Music</h3>
-
-            <div class="cards">
-                ${
-                    ytTracks.length
-                    ? ytTracks.map((track, i) =>
-                        musicCard(track, i)
-                    ).join("")
-                    : "<p>No YouTube results found.</p>"
-                }
-            </div>
-
-            <h3>Free Music from Jamendo</h3>
-
-            <div class="cards">
-                ${
-                    jmTracks.length
-                    ? jmTracks.map((track, i) =>
-                        musicCard(track, ytTracks.length + i)
-                    ).join("")
-                    : "<p>No Jamendo results found.</p>"
-                }
-            </div>
-
-        </section>
-    `;
+function cardsHTML(tracks, listName, emptyText) {
+    return tracks.length
+        ? tracks.map((track, i) => musicCard(track, i, listName)).join("")
+        : `<p class="muted">${emptyText}</p>`;
 }
 
 /* =====================================================
-   10. SEARCH BOTH MUSIC SOURCES
+   9. SEARCH
 ===================================================== */
 
 async function searchMusic(query) {
-    query = query.trim();
+    query = (query || "").trim();
 
     if (!query) {
         showToast("Enter a song or artist name.");
         return;
     }
 
-    if (view) {
-        view.innerHTML = `
-            <h2>Searching for "${escapeHTML(query)}"...</h2>
-        `;
-    }
+    setActiveNav("search");
+
+    view.innerHTML = `<h2>Searching for "${escapeHTML(query)}"...</h2>`;
 
     try {
-        const [ytResult, jmResult] = await Promise.allSettled([
-            searchYouTube(query),
-            searchJamendo(query)
-        ]);
+        const tracks = await searchYouTube(query);
 
-        const ytTracks =
-            ytResult.status === "fulfilled"
-                ? ytResult.value
-                : [];
+        lists.search = tracks;
 
-        const jmTracks =
-            jmResult.status === "fulfilled"
-                ? jmResult.value
-                : [];
+        view.innerHTML = `
+            <section class="shelf">
+                <h2>Results for "${escapeHTML(query)}"</h2>
+                <div class="cards">
+                    ${cardsHTML(tracks, "search", "No songs found.")}
+                </div>
+            </section>
+        `;
 
-        if (
-            ytResult.status === "rejected" &&
-            jmResult.status === "rejected"
-        ) {
-            throw new Error(
-                "Both music services failed. Check your API settings."
-            );
-        }
-
-        renderSearchResults(
-            ytTracks,
-            jmTracks,
-            query
-        );
-
-        if (!ytTracks.length && !jmTracks.length) {
-            showToast("No songs found.");
-        }
+        if (!tracks.length) showToast("No songs found.");
 
     } catch (error) {
         console.error("Search error:", error);
 
-        if (view) {
-            view.innerHTML = `
-                <h2>Search unavailable</h2>
-                <p>${escapeHTML(error.message)}</p>
-            `;
-        }
+        view.innerHTML = `
+            <h2>Search unavailable</h2>
+            <p class="muted">${escapeHTML(error.message)}</p>
+        `;
     }
 }
 
 /* =====================================================
-   11. PLAY YOUTUBE MUSIC
+   10. PLAYBACK
 ===================================================== */
 
-function playYouTube(track) {
-    currentSource = "youtube";
-    currentTrack = track;
+function playTrack(index, listName) {
+    if (listName && lists[listName]) {
+        currentQueue = lists[listName];
+    }
 
-    jamendoAudio.pause();
+    const track = currentQueue[index];
+
+    if (!track) return;
+
+    currentIndex = index;
+    currentTrack = track;
 
     updatePlayer(track);
     rememberTrack(track);
 
     if (!youtubeReady || !youtubePlayer) {
         loadYouTubeAPI();
-
-        showToast(
-            "YouTube player is loading. Press play again shortly."
-        );
-
+        showToast("Player is loading. Your song will start in a moment.");
         return;
     }
 
@@ -496,97 +411,34 @@ function playYouTube(track) {
     updatePlayButton();
 }
 
-/* =====================================================
-   12. PLAY JAMENDO MUSIC
-===================================================== */
-
-function playJamendo(track) {
-    if (!track.audio) {
-        showToast("Audio is unavailable for this track.");
-        return;
-    }
-
-    currentSource = "jamendo";
-    currentTrack = track;
-
-    if (youtubePlayer && youtubeReady) {
-        youtubePlayer.stopVideo();
-    }
-
-    jamendoAudio.pause();
-    jamendoAudio.src = track.audio;
-    jamendoAudio.volume = vol
-        ? Number(vol.value) / 100
-        : 0.7;
-
-    jamendoAudio.play()
-        .then(() => {
-            isPlaying = true;
-            updatePlayButton();
-        })
-        .catch(error => {
-            console.error(error);
-            showToast("Unable to play this track.");
-        });
-
-    updatePlayer(track);
-    rememberTrack(track);
-}
-
-/* =====================================================
-   13. UNIVERSAL PLAY FUNCTION
-===================================================== */
-
-function playTrack(index) {
-    const track = currentQueue[index];
-
-    if (!track) return;
-
-    currentIndex = index;
-
-    if (track.source === "youtube") {
-        playYouTube(track);
-    } else {
-        playJamendo(track);
-    }
-}
-
-/* =====================================================
-   14. PLAYER INFORMATION
-===================================================== */
-
 function updatePlayer(track) {
-    if (pTitle) {
-        pTitle.textContent = track.title;
-    }
-
-    if (pArtist) {
-        pArtist.textContent = track.artist;
-    }
-
-    if (pArt) {
-        pArt.src = track.image || "";
-    }
+    if (pTitle) pTitle.textContent = track.title;
+    if (pArtist) pArtist.textContent = track.artist;
+    if (pArt) pArt.src = track.image || "";
 
     if (seek) seek.value = 0;
     if (tCur) tCur.textContent = "0:00";
     if (tDur) tDur.textContent = "0:00";
+
+    updateHeart();
 }
 
 function updatePlayButton() {
-    if (!playBtn) return;
-
-    playBtn.textContent = isPlaying ? "Ⅱ" : "▶";
+    if (playBtn) playBtn.innerHTML = isPlaying ? ICONS.pause : ICONS.play;
 }
 
-/* =====================================================
-   15. PLAY / PAUSE
-===================================================== */
+function updateHeart() {
+    if (!pHeart) return;
+
+    pHeart.classList.toggle("liked", !!currentTrack && isLiked(currentTrack));
+}
 
 function togglePlayback() {
     if (!currentTrack) {
-        if (currentQueue.length) {
-            playTrack(0);
+        const first = lists.search[0] ? "search" : lists.home[0] ? "home" : null;
+
+        if (first) {
+            playTrack(0, first);
         } else {
             showToast("Search for a song first.");
         }
@@ -594,336 +446,286 @@ function togglePlayback() {
         return;
     }
 
-    if (currentSource === "youtube") {
-        if (!youtubePlayer || !youtubeReady) return;
+    if (!youtubePlayer || !youtubeReady) return;
 
-        if (isPlaying) {
-            youtubePlayer.pauseVideo();
-        } else {
-            youtubePlayer.playVideo();
-        }
-
+    if (isPlaying) {
+        youtubePlayer.pauseVideo();
     } else {
-        if (isPlaying) {
-            jamendoAudio.pause();
-        } else {
-            jamendoAudio.play().catch(console.error);
-        }
+        youtubePlayer.playVideo();
     }
-
-    isPlaying = !isPlaying;
-    updatePlayButton();
 }
-
-/* =====================================================
-   16. NEXT AND PREVIOUS
-===================================================== */
 
 function playNext() {
     if (!currentQueue.length) return;
 
-    const next = (currentIndex + 1) % currentQueue.length;
-
-    playTrack(next);
+    playTrack((currentIndex + 1) % currentQueue.length);
 }
 
 function playPrevious() {
     if (!currentQueue.length) return;
 
-    const previous =
-        (currentIndex - 1 + currentQueue.length) %
-        currentQueue.length;
-
-    playTrack(previous);
+    playTrack((currentIndex - 1 + currentQueue.length) % currentQueue.length);
 }
 
 /* =====================================================
-   17. RECENTLY PLAYED
+   11. RECENTLY PLAYED AND LIKES
 ===================================================== */
 
 function rememberTrack(track) {
     recentlyPlayed = [
         track,
-        ...recentlyPlayed.filter(
-            item => !(
-                item.id === track.id &&
-                item.source === track.source
-            )
-        )
+        ...recentlyPlayed.filter(item => item.id !== track.id)
     ].slice(0, 20);
 
     saveData();
+    renderLibrary();
 }
 
-/* =====================================================
-   18. LIKES
-===================================================== */
-
 function toggleLike(track) {
-    const exists = likedTracks.some(
-        item =>
-            item.id === track.id &&
-            item.source === track.source
-    );
-
-    if (exists) {
-        likedTracks = likedTracks.filter(
-            item =>
-                !(
-                    item.id === track.id &&
-                    item.source === track.source
-                )
-        );
-
-        showToast("Removed from liked songs.");
-
+    if (isLiked(track)) {
+        likedTracks = likedTracks.filter(item => item.id !== track.id);
+        showToast("Removed from Liked Songs.");
     } else {
         likedTracks.push(track);
-        showToast("Added to liked songs.");
+        showToast("Added to Liked Songs.");
     }
 
     saveData();
     refreshLikeButtons();
+    updateHeart();
+    renderLibrary();
 }
 
 function refreshLikeButtons() {
     $$("[data-like-index]").forEach(button => {
-        const index = Number(button.dataset.likeIndex);
-        const track = currentQueue[index];
+        const track = (lists[button.dataset.list] || [])[Number(button.dataset.likeIndex)];
 
         if (!track) return;
 
-        const liked = likedTracks.some(
-            item =>
-                item.id === track.id &&
-                item.source === track.source
-        );
+        const liked = isLiked(track);
 
         button.textContent = liked ? "♥" : "♡";
+        button.classList.toggle("liked", liked);
     });
 }
 
 /* =====================================================
-   19. HOME PAGE
+   12. PAGES
 ===================================================== */
 
 async function showHome() {
-    if (!view) return;
+    setActiveNav("home");
+
+    lists.recent = recentlyPlayed;
 
     view.innerHTML = `
         <section class="shelf">
             <h2>Good music. Good moments.</h2>
-            <p>Discover your next favourite sound.</p>
 
             <div class="tiles">
-                <button class="tile" data-category="Afrobeats">
-                    Afrobeats
-                </button>
-
-                <button class="tile" data-category="Chill Hits">
-                    Chill Hits
-                </button>
-
-                <button class="tile" data-category="Party Vibes">
-                    Party Vibes
-                </button>
-
-                <button class="tile" data-category="Love Songs">
-                    Love Songs
-                </button>
-            </div>
-
-            <h2>Handpicked for you</h2>
-            <div id="home-music" class="cards">
-                <p>Loading music...</p>
+                <button class="tile" data-category="Afrobeats">Afrobeats</button>
+                <button class="tile" data-category="Chill Hits">Chill Hits</button>
+                <button class="tile" data-category="Party Vibes">Party Vibes</button>
+                <button class="tile" data-category="Love Songs">Love Songs</button>
+                <button class="tile" data-category="Gospel">Gospel</button>
+                <button class="tile" data-category="Hip Hop">Hip Hop</button>
             </div>
 
             <h2>Recently played</h2>
-            <div id="recent-music" class="cards"></div>
+            <div id="recent-music" class="cards">
+                ${cardsHTML(lists.recent, "recent", "Songs you play will appear here.")}
+            </div>
+
+            <h2>Trending now</h2>
+            <div id="home-music" class="cards">
+                <p class="muted">Loading music...</p>
+            </div>
         </section>
     `;
 
     try {
-        const tracks = await searchJamendo("");
-
-        currentQueue = tracks;
+        lists.home = await searchYouTube("top music hits");
 
         const home = $("#home-music");
 
-        if (home) {
-            home.innerHTML = tracks.map((track, index) =>
-                musicCard(track, index)
-            ).join("");
-        }
-
-        renderRecent();
+        if (home) home.innerHTML = cardsHTML(lists.home, "home", "No music found.");
 
     } catch (error) {
         console.error(error);
 
         const home = $("#home-music");
 
-        if (home) {
-            home.innerHTML =
-                "<p>Unable to load music. Check your connection.</p>";
-        }
-
-        renderRecent();
+        if (home) home.innerHTML = `<p class="muted">${escapeHTML(error.message)}</p>`;
     }
 }
-
-/* =====================================================
-   20. RECENT MUSIC DISPLAY
-===================================================== */
-
-function renderRecent() {
-    const recent = $("#recent-music");
-
-    if (!recent) return;
-
-    recent.innerHTML = recentlyPlayed.length
-        ? recentlyPlayed.map((track, index) =>
-            musicCard(track, index)
-        ).join("")
-        : "<p>Your recently played songs will appear here.</p>";
-}
-
-/* =====================================================
-   21. LIKED SONGS PAGE
-===================================================== */
 
 function showLikedSongs() {
-    if (!view) return;
+    setActiveNav("library");
 
-    currentQueue = likedTracks;
+    lists.liked = likedTracks;
 
     view.innerHTML = `
         <section class="shelf">
-            <h2>Liked Songs ♥</h2>
-
+            <h2>Liked Songs</h2>
             <div class="cards">
-                ${
-                    likedTracks.length
-                    ? likedTracks.map((track, index) =>
-                        musicCard(track, index)
-                    ).join("")
-                    : "<p>You haven't liked any songs yet.</p>"
-                }
+                ${cardsHTML(likedTracks, "liked", "You haven't liked any songs yet.")}
             </div>
         </section>
     `;
 }
 
-/* =====================================================
-   22. FREE MUSIC PAGE
-===================================================== */
+function showRecent() {
+    setActiveNav("library");
 
-async function showFreeMusic() {
-    if (!view) return;
+    lists.recent = recentlyPlayed;
 
     view.innerHTML = `
         <section class="shelf">
-            <h2>Free Music</h2>
-            <p>Discover music from Jamendo.</p>
-            <div id="free-music-grid" class="cards">
-                <p>Loading free music...</p>
+            <h2>Recently played</h2>
+            <div class="cards">
+                ${cardsHTML(recentlyPlayed, "recent", "Songs you play will appear here.")}
             </div>
         </section>
     `;
-
-    try {
-        const tracks = await searchJamendo("");
-
-        currentQueue = tracks;
-
-        const grid = $("#free-music-grid");
-
-        if (grid) {
-            grid.innerHTML = tracks.map((track, index) =>
-                musicCard(track, index)
-            ).join("");
-        }
-
-    } catch (error) {
-        console.error(error);
-
-        const grid = $("#free-music-grid");
-
-        if (grid) {
-            grid.innerHTML =
-                "<p>Unable to load free music.</p>";
-        }
-    }
 }
 
 /* =====================================================
-   23. PLAYER PROGRESS
+   13. LIBRARY (sidebar)
 ===================================================== */
 
-jamendoAudio.addEventListener("timeupdate", () => {
-    if (currentSource !== "jamendo") return;
+function renderLibrary() {
+    if (!libraryList) return;
 
-    const current = jamendoAudio.currentTime;
-    const duration = jamendoAudio.duration || 0;
+    libraryList.innerHTML = `
+        <li data-lib="liked">
+            <span class="lib-thumb liked-thumb">♥</span>
+            <span class="lib-text">
+                <strong>Liked Songs</strong>
+                <small>${likedTracks.length} song${likedTracks.length === 1 ? "" : "s"}</small>
+            </span>
+        </li>
+        <li data-lib="recent">
+            <span class="lib-thumb">${ICONS.note}</span>
+            <span class="lib-text">
+                <strong>Recently played</strong>
+                <small>${recentlyPlayed.length} song${recentlyPlayed.length === 1 ? "" : "s"}</small>
+            </span>
+        </li>
+    `;
+}
 
-    if (tCur) tCur.textContent = formatTime(current);
-    if (tDur) tDur.textContent = formatTime(duration);
+/* =====================================================
+   14. NAVIGATION
+===================================================== */
 
-    if (seek && duration) {
-        seek.value = (current / duration) * 100;
+function setActiveNav(name) {
+    $$(".nav-item[data-view]").forEach(item => {
+        item.classList.toggle("active", item.dataset.view === name);
+    });
+}
+
+document.addEventListener("click", event => {
+    const nav = event.target.closest(".nav-item[data-view]");
+
+    if (nav) {
+        const page = nav.dataset.view;
+
+        if (page === "home") showHome();
+        if (page === "library") showLikedSongs();
+
+        if (page === "search") {
+            setActiveNav("search");
+            searchInput?.scrollIntoView({ behavior: "smooth", block: "center" });
+            searchInput?.focus();
+        }
+
+        return;
+    }
+
+    const lib = event.target.closest("[data-lib]");
+
+    if (lib) {
+        if (lib.dataset.lib === "liked") showLikedSongs();
+        if (lib.dataset.lib === "recent") showRecent();
+        return;
+    }
+
+    if (event.target.closest("#newPlaylist")) {
+        showToast("Playlists are coming soon.");
     }
 });
 
-jamendoAudio.addEventListener("ended", playNext);
+/* =====================================================
+   15. CARD EVENTS
+===================================================== */
 
-jamendoAudio.addEventListener("play", () => {
-    isPlaying = true;
-    updatePlayButton();
+document.addEventListener("click", event => {
+    const likeButton = event.target.closest("[data-like-index]");
+
+    if (likeButton) {
+        const track = (lists[likeButton.dataset.list] || [])[Number(likeButton.dataset.likeIndex)];
+
+        if (track) toggleLike(track);
+        return;
+    }
+
+    const playTarget = event.target.closest("[data-play-index]");
+
+    if (playTarget) {
+        playTrack(Number(playTarget.dataset.playIndex), playTarget.dataset.list);
+        return;
+    }
+
+    const category = event.target.closest("[data-category]");
+
+    if (category) searchMusic(category.dataset.category);
 });
 
-jamendoAudio.addEventListener("pause", () => {
-    isPlaying = false;
-    updatePlayButton();
-});
+/* =====================================================
+   16. PLAYER CONTROLS
+===================================================== */
 
+if (playBtn) playBtn.addEventListener("click", togglePlayback);
+if (nextBtn) nextBtn.addEventListener("click", playNext);
+if (prevBtn) prevBtn.addEventListener("click", playPrevious);
+
+if (pHeart) {
+    pHeart.addEventListener("click", () => {
+        if (currentTrack) toggleLike(currentTrack);
+        else showToast("Play a song first.");
+    });
+}
+
+if (searchInput) {
+    searchInput.addEventListener("keydown", event => {
+        if (event.key === "Enter") searchMusic(searchInput.value);
+    });
+}
+
+// Seek bar uses a 0-1000 range (see index.html)
 if (seek) {
     seek.addEventListener("input", () => {
-        if (
-            currentSource === "jamendo" &&
-            jamendoAudio.duration
-        ) {
-            jamendoAudio.currentTime =
-                (Number(seek.value) / 100) *
-                jamendoAudio.duration;
-        }
+        if (!youtubeReady || !youtubePlayer) return;
 
-        if (
-            currentSource === "youtube" &&
-            youtubeReady &&
-            youtubePlayer
-        ) {
-            const duration = youtubePlayer.getDuration();
+        const duration = youtubePlayer.getDuration();
 
-            if (duration) {
-                youtubePlayer.seekTo(
-                    (Number(seek.value) / 100) * duration,
-                    true
-                );
-            }
+        if (duration) {
+            youtubePlayer.seekTo((Number(seek.value) / 1000) * duration, true);
         }
     });
 }
 
-/* =====================================================
-   24. YOUTUBE PLAYER PROGRESS
-===================================================== */
+if (vol) {
+    vol.addEventListener("input", () => {
+        if (youtubeReady && youtubePlayer) {
+            youtubePlayer.setVolume(Number(vol.value));
+        }
+    });
+}
 
+// Update progress once a second while playing
 setInterval(() => {
-    if (
-        currentSource !== "youtube" ||
-        !youtubeReady ||
-        !youtubePlayer
-    ) return;
+    if (!youtubeReady || !youtubePlayer || !isPlaying) return;
 
     const current = youtubePlayer.getCurrentTime();
     const duration = youtubePlayer.getDuration();
@@ -931,149 +733,19 @@ setInterval(() => {
     if (tCur) tCur.textContent = formatTime(current);
     if (tDur) tDur.textContent = formatTime(duration);
 
-    if (seek && duration) {
-        seek.value = (current / duration) * 100;
+    if (seek && duration && document.activeElement !== seek) {
+        seek.value = (current / duration) * 1000;
     }
 }, 1000);
 
 /* =====================================================
-   25. VOLUME
+   17. INITIALIZE
 ===================================================== */
 
-if (vol) {
-    vol.addEventListener("input", () => {
-        const value = Number(vol.value);
-
-        jamendoAudio.volume = value / 100;
-
-        if (youtubeReady && youtubePlayer) {
-            youtubePlayer.setVolume(value);
-        }
-    });
-}
-
-/* =====================================================
-   26. SEARCH EVENTS
-===================================================== */
-
-if (searchBtn) {
-    searchBtn.addEventListener("click", () => {
-        searchMusic(searchInput?.value || "");
-    });
-}
-
-if (searchInput) {
-    searchInput.addEventListener("keydown", event => {
-        if (event.key === "Enter") {
-            searchMusic(searchInput.value);
-        }
-    });
-}
-
-if (heroSearch) {
-    heroSearch.addEventListener("click", () => {
-        searchMusic(searchInput?.value || "");
-    });
-}
-
-/* =====================================================
-   27. MUSIC CARD EVENTS
-===================================================== */
-
-document.addEventListener("click", event => {
-    const playButton = event.target.closest(
-        "[data-play-index]"
-    );
-
-    if (playButton) {
-        const index = Number(playButton.dataset.playIndex);
-        playTrack(index);
-        return;
-    }
-
-    const likeButton = event.target.closest(
-        "[data-like-index]"
-    );
-
-    if (likeButton) {
-        const index = Number(likeButton.dataset.likeIndex);
-        const track = currentQueue[index];
-
-        if (track) toggleLike(track);
-        return;
-    }
-
-    const categoryButton = event.target.closest(
-        "[data-category]"
-    );
-
-    if (categoryButton) {
-        const category = categoryButton.dataset.category;
-        searchMusic(category);
-    }
-});
-
-/* =====================================================
-   28. PLAYER BUTTON EVENTS
-===================================================== */
-
-if (playBtn) {
-    playBtn.addEventListener("click", togglePlayback);
-}
-
-if (nextBtn) {
-    nextBtn.addEventListener("click", playNext);
-}
-
-if (prevBtn) {
-    prevBtn.addEventListener("click", playPrevious);
-}
-
-/* =====================================================
-   29. SIDEBAR NAVIGATION
-===================================================== */
-
-document.addEventListener("click", event => {
-    const link = event.target.closest(
-        "[data-page], .nav a, .bottomnav a"
-    );
-
-    if (!link) return;
-
-    const page = (
-        link.dataset.page ||
-        link.textContent.trim()
-    ).toLowerCase();
-
-    if (page.includes("home")) {
-        showHome();
-    }
-
-    if (page.includes("search")) {
-        searchInput?.focus();
-    }
-
-    if (
-        page.includes("free") ||
-        page.includes("jamendo")
-    ) {
-        showFreeMusic();
-    }
-
-    if (
-        page.includes("liked") ||
-        page.includes("favorite")
-    ) {
-        showLikedSongs();
-    }
-});
-
-/* =====================================================
-   30. INITIALIZE APPLICATION
-===================================================== */
-
+applyIcons();
+updatePlayButton();
+renderLibrary();
 loadYouTubeAPI();
-
 showHome();
 
-console.log("Sona Play initialized successfully.");
+console.log("Sona Play initialized.");

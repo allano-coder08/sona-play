@@ -396,6 +396,113 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .row.playing .title,
 .song.playing .title { color: var(--green); }
 
+/* ---------- Cards built by script.js ---------- */
+.muted { color: var(--muted); }
+
+.card .art {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.card .art img { margin-bottom: 0; }
+
+.card .card-info h3 { font-size: 15px; }
+
+.play-fab {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--green);
+  color: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translateY(8px);
+  box-shadow: 0 8px 8px rgba(0, 0, 0, 0.3);
+  transition: opacity 0.25s, transform 0.25s, background 0.15s;
+}
+
+.play-fab:hover { background: var(--green-hover); transform: scale(1.06); }
+
+.card:hover .play-fab { opacity: 1; transform: translateY(0); }
+
+.like-track {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 18px;
+  opacity: 0;
+  transition: opacity 0.25s, color 0.15s;
+}
+
+.card:hover .like-track,
+.like-track.liked { opacity: 1; }
+
+.like-track.liked { color: var(--green); }
+
+@media (hover: none) {
+  .play-fab, .like-track { opacity: 1; transform: none; }
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.tile {
+  height: 64px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: left;
+  transition: background 0.2s;
+}
+
+.tile:hover { background: rgba(255, 255, 255, 0.18); }
+
+.lib-thumb {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card-hover);
+  color: var(--muted);
+}
+
+.lib-thumb.liked-thumb {
+  background: linear-gradient(135deg, #450af5, #c4efd9);
+  color: #fff;
+  font-size: 20px;
+}
+
+.lib-text { display: flex; flex-direction: column; min-width: 0; }
+.lib-text small { color: var(--muted); font-size: 13px; }
+
+.icon-btn.heart svg { fill: none; }
+.icon-btn.heart.liked svg { fill: currentColor; }
+
+.nav-item svg { flex: 0 0 auto; }
+
 /* ---------- Player bar ---------- */
 .player {
   display: grid;
