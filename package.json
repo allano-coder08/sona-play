@@ -1,7 +1,7 @@
 {
-  "name": "allan-music-bot",
+  "name": "sona-play",
   "version": "1.0.0",
-  "description": "Allan Music Bot",
+  "description": "Sona Play - stream music with a Spotify-style interface",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
@@ -10,7 +10,9 @@
     "node": ">=18"
   },
   "dependencies": {
+    "compression": "^1.7.4",
     "dotenv": "^16.4.5",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "youtube-sr": "^4.3.11"
   }
 }

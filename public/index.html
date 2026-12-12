@@ -2,235 +2,112 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Sona Play</title>
-  <meta name="description" content="Sona Play: discover and stream music from YouTube.">
-
-  <link rel="stylesheet" href="style1.css">
-  <link rel="stylesheet" href="spotify.css">
+  <meta name="description" content="Sona Play: discover and stream music.">
+  <meta name="theme-color" content="#121212">
   <link rel="manifest" href="manifest.json">
-
-  <meta name="theme-color" content="#000000">
-  <link rel="icon" href="icon-192.png">
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="apple-touch-icon" href="icon-192.png">
-
-  <script>
-    window.va = window.va || function () {
-      (window.vaq = window.vaq || []).push(arguments);
-    };
-  </script>
-
+  <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
+  <link rel="preconnect" href="https://www.youtube.com">
+  <link rel="dns-prefetch" href="https://api.jamendo.com">
+  <link rel="stylesheet" href="app.css">
   <script defer src="/_vercel/insights/script.js"></script>
-
-  <script>
-    if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("sw.js")
-          .catch(error => console.error("Service worker registration failed:", error));
-      });
-    }
-  </script>
 </head>
-
 <body>
   <div class="app">
 
     <aside class="sidebar">
       <div class="box nav">
-
-        <div class="logo">
-          <span class="logo-mark" data-icon="note"></span>
-          Sona Play
-        </div>
-
-        <button class="nav-item active" data-view="home">
-          <span data-icon="home"></span>Home
-        </button>
-
-        <button class="nav-item" data-view="search">
-          <span data-icon="search"></span>Search
-        </button>
-
-        <a class="nav-item" href="developer.html">
-          <span data-icon="code"></span>Developer
+        <a class="logo" href="/" aria-label="Sona Play home">
+          <img class="logo-mark" src="logo.svg" alt="" width="40" height="40">
+          <span>Sona Play</span>
         </a>
-
+        <button class="nav-item active" data-view="home"><span data-icon="home"></span>Home</button>
+        <button class="nav-item" data-view="search"><span data-icon="search"></span>Search</button>
+        <a class="nav-item" href="developer.html"><span data-icon="code"></span>Developer</a>
       </div>
 
       <div class="box library">
-
         <div class="lib-head">
-          <span class="lib-title">
-            <span data-icon="library"></span>Your Library
-          </span>
-
-          <button
-            class="icon-btn"
-            id="newPlaylist"
-            title="Create playlist"
-            aria-label="Create playlist">
-            <span data-icon="plus"></span>
-          </button>
+          <span class="lib-title"><span data-icon="library"></span>Your Library</span>
         </div>
-
         <ul id="libraryList" class="lib-list"></ul>
-
       </div>
     </aside>
 
     <main class="main" id="main">
-
       <header class="topbar">
-
+        <a class="logo mobile-logo" href="/" aria-label="Sona Play home">
+          <img class="logo-mark" src="logo.svg" alt="" width="34" height="34">
+        </a>
         <div class="search-wrap">
           <span data-icon="search"></span>
-
-          <input
-            id="searchInput"
-            type="search"
-            placeholder="What do you want to play?"
-            autocomplete="off">
+          <input id="searchInput" type="search" placeholder="What do you want to play?"
+                 autocomplete="off" spellcheck="false" enterkeyhint="search"
+                 role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list">
+          <button class="clear-btn" id="clearSearch" type="button" aria-label="Clear search" hidden>✕</button>
+          <ul id="suggest" class="suggest" role="listbox" hidden></ul>
         </div>
-
-        <button
-          class="avatar"
-          id="profileBtn"
-          aria-label="Profile"
-          title="Profile">G</button>
-
+        <span class="avatar" aria-hidden="true">S</span>
       </header>
 
-      <section class="hero hero-banner" aria-labelledby="heroTitle">
+      <div class="chips" id="chips" hidden>
+        <button class="chip active" data-filter="all">All</button>
+        <button class="chip" data-filter="songs">Songs</button>
+        <button class="chip" data-filter="free">Free music</button>
+      </div>
 
-        <p class="hero-kicker">Welcome to Sona Play</p>
-
-        <h1 id="heroTitle">Play anything.</h1>
-
-        <p class="hero-text">
-          Search for any song or artist and start listening instantly.
-        </p>
-
-        <div class="hero-actions">
-          <button class="hero-btn primary" id="heroSearch" type="button">
-            Search songs
-          </button>
-        </div>
-
-      </section>
-
-      <section id="view" class="view"></section>
-
+      <section id="view" class="view" aria-live="polite"></section>
     </main>
 
-    <footer class="player">
-
+    <footer class="player" id="player">
       <div class="p-left">
-
-        <img
-          id="pArt"
-          class="p-art"
-          alt=""
-          src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
-
+        <img id="pArt" class="p-art" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
         <div class="p-meta">
           <div id="pTitle" class="p-title">Nothing playing</div>
           <div id="pArtist" class="p-artist">Pick a song to start</div>
         </div>
-
-        <button
-          class="icon-btn heart"
-          id="pHeart"
-          aria-label="Add to Liked Songs">
-          <span data-icon="heart"></span>
-        </button>
-
+        <button class="icon-btn heart" id="pHeart" aria-label="Add to Liked Songs"><span data-icon="heart"></span></button>
       </div>
 
       <div class="p-center">
-
         <div class="ctrls">
-
-          <button class="icon-btn" id="prevBtn" aria-label="Previous">
-            <span data-icon="prev"></span>
-          </button>
-
-          <button class="play-btn" id="playBtn" aria-label="Play">
-            <span data-icon="play"></span>
-          </button>
-
-          <button class="icon-btn" id="nextBtn" aria-label="Next">
-            <span data-icon="next"></span>
-          </button>
-
+          <button class="icon-btn small" id="shuffleBtn" aria-label="Shuffle" aria-pressed="false"><span data-icon="shuffle"></span></button>
+          <button class="icon-btn" id="prevBtn" aria-label="Previous"><span data-icon="prev"></span></button>
+          <button class="play-btn" id="playBtn" aria-label="Play"><span data-icon="play"></span></button>
+          <button class="icon-btn" id="nextBtn" aria-label="Next"><span data-icon="next"></span></button>
+          <button class="icon-btn small" id="repeatBtn" aria-label="Repeat" aria-pressed="false"><span data-icon="repeat"></span></button>
         </div>
-
         <div class="seek">
           <span id="tCur">0:00</span>
-
-          <input
-            id="seek"
-            type="range"
-            min="0"
-            max="1000"
-            value="0"
-            aria-label="Seek">
-
+          <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
           <span id="tDur">0:00</span>
         </div>
-
       </div>
 
       <div class="p-right">
-        <span data-icon="volume"></span>
-
-        <input
-          id="vol"
-          type="range"
-          min="0"
-          max="100"
-          value="80"
-          aria-label="Volume">
+        <button class="icon-btn" id="muteBtn" aria-label="Mute"><span data-icon="volume"></span></button>
+        <input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume">
       </div>
-
     </footer>
 
     <nav class="bottomnav">
-
-      <button class="nav-item active" data-view="home">
-        <span data-icon="home"></span>Home
-      </button>
-
-      <button class="nav-item" data-view="search">
-        <span data-icon="search"></span>Search
-      </button>
-
-      <button class="nav-item" data-view="library">
-        <span data-icon="library"></span>Library
-      </button>
-
+      <button class="nav-item active" data-view="home"><span data-icon="home"></span>Home</button>
+      <button class="nav-item" data-view="search"><span data-icon="search"></span>Search</button>
+      <button class="nav-item" data-view="library"><span data-icon="library"></span>Library</button>
     </nav>
-
   </div>
 
-  <div class="marquee" aria-label="Developed by Allan Kiplangat">
-    <div class="marquee-track"></div>
-  </div>
-
-  <div id="yt-player"></div>
-  <div id="menu" class="ctx hidden"></div>
+  <div id="yt-player" aria-hidden="true"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="script.js"></script>
-
+  <script defer src="app.js"></script>
   <script>
-    document.getElementById("heroSearch").addEventListener("click", function () {
-      const box = document.getElementById("searchInput");
-      box.scrollIntoView({ behavior: "smooth", block: "center" });
-      box.focus();
-    });
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    }
   </script>
-
-  <script src="https://www.youtube.com/iframe_api"></script>
-
 </body>
 </html>

@@ -1,115 +1,145 @@
 const path = require("path");
 const express = require("express");
 
-// Loads YOUTUBE_API_KEY from your local .env file.
-// On Vercel the key comes from Settings > Environment Variables instead.
-try {
-    require("dotenv").config();
-} catch (error) {
-    // dotenv is not installed; that is fine on Vercel.
-}
+try { require("dotenv").config(); } catch (e) { /* fine on Vercel */ }
+
+let compression = null;
+try { compression = require("compression"); } catch (e) { /* optional */ }
+
+let YouTube = null;
+try { ({ YouTube } = require("youtube-sr")); } catch (e) { console.warn("youtube-sr not installed; using YouTube API key only."); }
 
 const app = express();
-
+app.disable("x-powered-by");
+if (compression) app.use(compression());
 app.use(express.json());
 
-// Serve style.css, script.js and images from the public folder
-app.use(express.static(path.join(__dirname, "public")));
+app.use(express.static(path.join(__dirname, "public"), {
+    maxAge: "1h",
+    setHeaders(res, file) {
+        if (/\.(html|js|css)$/.test(file)) res.setHeader("Cache-Control", "no-cache");
+    }
+}));
 
-// Homepage
-app.get("/", (req, res) => {
-    res.sendFile(path.join(__dirname, "public", "index.html"));
-});
+app.get("/", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
-// Turns things like "&amp;" and "&#39;" from YouTube into normal text
-function decodeEntities(text) {
-    return String(text || "")
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'");
+/* ---------- small in-memory cache with in-flight de-duplication ---------- */
+const CACHE_MS = 6 * 60 * 60 * 1000;
+const MAX_ENTRIES = 500;
+const cache = new Map();
+const inflight = new Map();
+
+function cacheGet(key) {
+    const hit = cache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.time > CACHE_MS) { cache.delete(key); return null; }
+    return hit.value;
+}
+function cacheSet(key, value) {
+    if (cache.size >= MAX_ENTRIES) cache.delete(cache.keys().next().value);
+    cache.set(key, { time: Date.now(), value });
+}
+async function cached(key, producer) {
+    const hit = cacheGet(key);
+    if (hit) return hit;
+    if (inflight.has(key)) return inflight.get(key);
+    const job = producer().then(v => { cacheSet(key, v); return v; }).finally(() => inflight.delete(key));
+    inflight.set(key, job);
+    return job;
 }
 
-// Music search API (YouTube: full songs)
+const decode = t => String(t || "")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
+/* ---------- search providers ---------- */
+// 1) youtube-sr: no API key, no daily quota, fast.
+async function searchScrape(q) {
+    if (!YouTube) throw new Error("scraper unavailable");
+    const results = await YouTube.search(q, { limit: 24, type: "video", safeSearch: false });
+    return results
+        .filter(v => v.id && !v.live)
+        .filter(v => !v.duration || (v.duration >= 45000 && v.duration <= 15 * 60000))
+        .slice(0, 20)
+        .map(v => ({
+            id: v.id,
+            title: decode(v.title),
+            artist: decode(v.channel && v.channel.name || "").replace(/ - Topic$/, ""),
+            image: "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg",
+            duration: v.duration ? Math.round(v.duration / 1000) : 0,
+            source: "youtube"
+        }));
+}
+
+// 2) Official YouTube Data API: used only as a fallback (costs 100 quota units per search).
+async function searchApi(q) {
+    const key = process.env.YOUTUBE_API_KEY;
+    if (!key) throw new Error("no API key");
+    const url = new URL("https://www.googleapis.com/youtube/v3/search");
+    url.search = new URLSearchParams({
+        part: "snippet", type: "video", videoCategoryId: "10", videoEmbeddable: "true",
+        maxResults: "20", q, key
+    }).toString();
+    const r = await fetch(url);
+    const data = await r.json();
+    if (!r.ok) throw new Error((data.error && data.error.message) || "YouTube API error");
+    return (data.items || []).filter(i => i.id && i.id.videoId).map(i => ({
+        id: i.id.videoId,
+        title: decode(i.snippet.title),
+        artist: decode(i.snippet.channelTitle).replace(/ - Topic$/, ""),
+        image: "https://i.ytimg.com/vi/" + i.id.videoId + "/mqdefault.jpg",
+        duration: 0,
+        source: "youtube"
+    }));
+}
+
 app.get("/api/search", async (req, res) => {
-    const query = String(req.query.q || "").trim().slice(0, 100);
-
-    if (!query) {
-        return res.status(400).json({
-            error: "Please enter a song or artist name."
-        });
-    }
-
-    const apiKey = process.env.YOUTUBE_API_KEY;
-
-    if (!apiKey) {
-        console.error("YOUTUBE_API_KEY is missing.");
-
-        return res.status(500).json({
-            error: "Music search is not set up yet (missing API key)."
-        });
-    }
+    const q = String(req.query.q || "").trim().replace(/\s+/g, " ").slice(0, 100);
+    if (!q) return res.status(400).json({ error: "Please enter a song or artist name." });
 
     try {
-        const url = new URL("https://www.googleapis.com/youtube/v3/search");
-
-        url.search = new URLSearchParams({
-            part: "snippet",
-            type: "video",
-            videoCategoryId: "10",       // Music
-            videoEmbeddable: "true",
-            videoSyndicated: "true",
-            safeSearch: "moderate",
-            maxResults: "20",
-            q: query,
-            key: apiKey
-        }).toString();
-
-        const response = await fetch(url);
-        const data = await response.json();
-
-        if (!response.ok) {
-            const reason =
-                data.error && data.error.errors && data.error.errors[0]
-                    ? data.error.errors[0].reason
-                    : "";
-
-            console.error("YouTube API error:", data.error);
-
-            if (reason === "quotaExceeded" || reason === "rateLimitExceeded") {
-                return res.status(429).json({
-                    error: "Daily search limit reached. Please try again tomorrow."
-                });
+        const songs = await cached("s:" + q.toLowerCase(), async () => {
+            try {
+                const list = await searchScrape(q);
+                if (list.length) return list;
+                throw new Error("empty");
+            } catch (e) {
+                return searchApi(q);
             }
-
-            throw new Error("Music search failed.");
-        }
-
-        const songs = (data.items || [])
-            .filter(item => item.id && item.id.videoId)
-            .map(item => ({
-                id: item.id.videoId,
-                title: decodeEntities(item.snippet.title),
-                artist: decodeEntities(item.snippet.channelTitle)
-                    .replace(/ - Topic$/, ""),
-                artwork:
-                    "https://i.ytimg.com/vi/" + item.id.videoId + "/mqdefault.jpg"
-            }));
-
-        // Cache identical searches for an hour to save your daily quota
-        res.set("Cache-Control", "s-maxage=3600, stale-while-revalidate=86400");
-
-        return res.status(200).json(songs);
-
-    } catch (error) {
-        console.error("Music search error:", error);
-
-        return res.status(500).json({
-            error: "Music search is temporarily unavailable."
         });
+        res.set("Cache-Control", "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400");
+        res.json(songs);
+    } catch (error) {
+        console.error("Search error:", error.message);
+        res.status(502).json({ error: "Music search is temporarily unavailable. Please try again." });
     }
 });
 
-// Export application
+/* ---------- instant suggestions while typing ---------- */
+app.get("/api/suggest", async (req, res) => {
+    const q = String(req.query.q || "").trim().slice(0, 60);
+    if (q.length < 2) return res.json([]);
+    try {
+        const list = await cached("g:" + q.toLowerCase(), async () => {
+            const url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=" + encodeURIComponent(q);
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2500);
+            try {
+                const r = await fetch(url, { signal: ctrl.signal });
+                const data = await r.json();
+                return Array.isArray(data[1]) ? data[1].slice(0, 7) : [];
+            } finally { clearTimeout(timer); }
+        });
+        res.set("Cache-Control", "public, max-age=600");
+        res.json(list);
+    } catch (e) {
+        res.json([]);
+    }
+});
+
+if (require.main === module) {
+    const port = process.env.PORT || 3000;
+    app.listen(port, () => console.log("Sona Play running on http://localhost:" + port));
+}
+
 module.exports = app;
